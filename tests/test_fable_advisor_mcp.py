@@ -127,6 +127,14 @@ class FableAdvisorMcpTests(unittest.TestCase):
             with self.assertRaisesRegex(FABLE.AdvisorError, "absolute path"):
                 FABLE.resolve_claude()
 
+        with mock.patch.dict(
+            os.environ,
+            {"CODEX_ORCHESTRATION_CLAUDE_BIN": str(self.home)},
+            clear=False,
+        ):
+            with self.assertRaisesRegex(FABLE.AdvisorError, "executable regular file"):
+                FABLE.resolve_claude()
+
         executable = self.home / "claude"
         executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         executable.chmod(0o775)
@@ -138,6 +146,11 @@ class FableAdvisorMcpTests(unittest.TestCase):
             with self.assertRaisesRegex(FABLE.AdvisorError, "writable by another"):
                 FABLE.resolve_claude()
             executable.chmod(0o700)
+            with mock.patch.object(
+                FABLE.os, "getuid", return_value=executable.stat().st_uid + 1
+            ):
+                with self.assertRaisesRegex(FABLE.AdvisorError, "owned by"):
+                    FABLE.resolve_claude()
             self.assertEqual(FABLE.resolve_claude(), executable.resolve())
 
     def test_model_call_budget_and_single_flight_fail_closed(self) -> None:

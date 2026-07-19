@@ -55,8 +55,7 @@ def prepare(trusted_root: Path, candidate_root: Path, output_root: Path) -> None
     if trusted == candidate or trusted in candidate.parents or candidate in trusted.parents:
         raise PreparationError("trusted and candidate roots must be separate")
     if (
-        output == trusted
-        or output == candidate
+        output in (trusted, candidate)
         or output in trusted.parents
         or output in candidate.parents
         or trusted in output.parents
