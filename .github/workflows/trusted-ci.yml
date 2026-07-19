@@ -1,0 +1,57 @@
+name: Trusted CI
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+concurrency:
+  group: trusted-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  trusted-base:
+    name: trusted-base
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out immutable base controls
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          path: trusted
+          persist-credentials: false
+      - name: Check out immutable candidate revision
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Install tools declared by the trusted base
+        run: python -m pip install --disable-pip-version-check -r trusted/requirements-dev.txt
+      - name: Build candidate with trusted controls
+        run: >-
+          python trusted/scripts/prepare_trusted_candidate.py
+          --trusted-root trusted
+          --candidate-root candidate
+          --output-root verified
+      - name: Run trusted quality and release gates
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python trusted/scripts/preflight.py quality --ci
+          --repo-root verified
+          --verifier-root trusted
+          --base-sha "$BASE_SHA"
+          --head-sha "$HEAD_SHA"
+          --event-path "$GITHUB_EVENT_PATH"

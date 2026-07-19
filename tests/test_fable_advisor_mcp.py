@@ -32,6 +32,7 @@ class FableAdvisorMcpTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.home = Path(self.temp.name)
+        FABLE._model_call_count = 0
         self.write_state(advisor=self.route("high"))
 
     def tearDown(self) -> None:
@@ -116,6 +117,54 @@ class FableAdvisorMcpTests(unittest.TestCase):
                 }
             ),
         )
+
+    def test_claude_executable_must_be_absolute_when_configured_and_not_shared_writable(
+        self,
+    ) -> None:
+        with mock.patch.dict(
+            os.environ, {"CODEX_ORCHESTRATION_CLAUDE_BIN": "relative/claude"}
+        ):
+            with self.assertRaisesRegex(FABLE.AdvisorError, "absolute path"):
+                FABLE.resolve_claude()
+
+        with mock.patch.dict(
+            os.environ,
+            {"CODEX_ORCHESTRATION_CLAUDE_BIN": str(self.home)},
+            clear=False,
+        ):
+            with self.assertRaisesRegex(FABLE.AdvisorError, "executable regular file"):
+                FABLE.resolve_claude()
+
+        executable = self.home / "claude"
+        executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        executable.chmod(0o775)
+        with mock.patch.dict(
+            os.environ,
+            {"CODEX_ORCHESTRATION_CLAUDE_BIN": str(executable)},
+            clear=False,
+        ):
+            with self.assertRaisesRegex(FABLE.AdvisorError, "writable by another"):
+                FABLE.resolve_claude()
+            executable.chmod(0o700)
+            with mock.patch.object(
+                FABLE.os, "getuid", return_value=executable.stat().st_uid + 1
+            ):
+                with self.assertRaisesRegex(FABLE.AdvisorError, "owned by"):
+                    FABLE.resolve_claude()
+            self.assertEqual(FABLE.resolve_claude(), executable.resolve())
+
+    def test_model_call_budget_and_single_flight_fail_closed(self) -> None:
+        FABLE._model_call_count = FABLE.MAX_MODEL_CALLS_PER_PROCESS
+        with self.assertRaisesRegex(FABLE.AdvisorError, "budget reached"):
+            FABLE._reserve_model_call()
+
+        FABLE._model_call_count = 0
+        FABLE._MODEL_CALL_LOCK.acquire()
+        try:
+            with self.assertRaisesRegex(FABLE.AdvisorError, "already in progress"):
+                FABLE._reserve_model_call()
+        finally:
+            FABLE._MODEL_CALL_LOCK.release()
 
     def model_result(
         self, response: str, *, model_usage: dict[str, object] | None = None
@@ -594,13 +643,20 @@ class FableAdvisorMcpTests(unittest.TestCase):
             [tool["name"] for tool in tools],
             ["create_plan", "revise_plan", "review_plan", "status"],
         )
-        for tool in tools:
+        for tool in tools[:3]:
             annotations = tool["annotations"]
             self.assertTrue(annotations["readOnlyHint"])
             self.assertFalse(annotations["destructiveHint"])
-            self.assertTrue(annotations["idempotentHint"])
+            self.assertFalse(annotations["idempotentHint"])
             self.assertTrue(annotations["openWorldHint"])
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
+            self.assertIn("consumes Claude subscription usage", tool["description"])
+        status_annotations = tools[3]["annotations"]
+        self.assertTrue(status_annotations["readOnlyHint"])
+        self.assertFalse(status_annotations["destructiveHint"])
+        self.assertTrue(status_annotations["idempotentHint"])
+        self.assertFalse(status_annotations["openWorldHint"])
+        self.assertFalse(tools[3]["inputSchema"]["additionalProperties"])
         self.assertEqual(tools[0]["inputSchema"]["required"], ["packet"])
         self.assertEqual(
             tools[1]["inputSchema"]["required"],

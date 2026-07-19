@@ -64,7 +64,7 @@ Results depend on the models, task, context, retries, and available parallel wor
 ## Install
 
 ```bash
-codex plugin marketplace add Cjbuilds/Codex-Orchestration
+codex plugin marketplace add RoninDesigns/Codex-Orchestration --ref <audited-commit-sha>
 codex plugin add codex-orchestration@codex-orchestration
 ```
 
@@ -94,7 +94,7 @@ After setup, start another new task and use Codex normally. The saved workflow a
 
 Fable defaults to **High**. You can choose **Low**, **Medium**, **High**, **XHigh**, or **Max**. **Ultra** is accepted as an alias for Max because Claude Code does not expose a separate Ultra effort.
 
-Fable 5 uses the official Claude Code CLI and a compatible first-party Claude login. You do not need to add an Anthropic API key to Codex.
+Fable 5 uses the official Claude Code CLI and a compatible first-party Claude login. You do not need to add an Anthropic API key to Codex. Plan and review packets are sent to Anthropic and consume Claude subscription usage. The bridge permits only one call at a time and at most twelve attempted model calls in one task/MCP process.
 
 ## Choose your roles
 
@@ -212,7 +212,7 @@ Technical details are in [providers and models](plugins/codex-orchestration/skil
 
 ## Update
 
-For version 0.7.0 and newer, ask the installed plugin to update itself:
+For version 0.7.2 and newer, ask the installed plugin to update itself:
 
 ```text
 /codex-orchestration --update
@@ -230,7 +230,7 @@ If a Fable call fails in the task that performed an update but fresh status repo
 stale. Fully quit and reopen Codex, then start a new task; do not re-authenticate
 solely for that stale-bridge condition.
 
-To move from version 0.6.x or older to 0.7.0, run the native Codex commands once:
+To move from version 0.6.x or older to 0.7.2, run the native Codex commands once:
 
 ```bash
 codex plugin marketplace upgrade codex-orchestration
@@ -241,7 +241,7 @@ Version **0.6.0 or newer** is required for External Model roles; version **0.7.0
 or newer** adds `--update`, routing repair, and Designer. Confirm with
 `codex plugin list --json`, then restart Codex Desktop and start a new task.
 
-If the version stays old or `marketplaceSource.sourceType` is `local`, Codex is pointed at a local checkout rather than the GitHub marketplace. Run `/codex-orchestration disable` first if a saved policy is active, then remove the plugin and that marketplace registration, add `Cjbuilds/Codex-Orchestration` again, and reinstall. This does not delete the local source checkout.
+If the version stays old or `marketplaceSource.sourceType` is `local`, Codex is pointed at a local checkout rather than the GitHub marketplace. Run `/codex-orchestration disable` first if a saved policy is active, then remove the plugin and that marketplace registration, add `RoninDesigns/Codex-Orchestration` again with `--ref <audited-commit-sha>`, and reinstall. This does not delete the local source checkout.
 
 Before downgrading to a version older than the currently saved routing schema, run `/codex-orchestration disable` with the current version first.
 

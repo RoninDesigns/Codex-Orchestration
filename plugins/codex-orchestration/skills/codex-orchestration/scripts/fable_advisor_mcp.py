@@ -17,6 +17,7 @@ import stat
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Any, Literal
 
 import routing_state
@@ -36,6 +37,11 @@ CLAUDE_TIMEOUT_SECONDS = 600
 AUTH_TIMEOUT_SECONDS = 20
 # Applies to the combined user-controlled text sent by one model operation.
 MAX_INPUT_CHARS = 200_000
+# One complete Planner/Advisor loop needs at most eleven model calls. Keep one
+# spare call for a root retry, then require a new task/MCP process. This bounds
+# accidental loops and subscription usage without weakening the documented
+# five-review workflow.
+MAX_MODEL_CALLS_PER_PROCESS = 12
 SENSITIVE_ENV = {
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -79,6 +85,10 @@ SYSTEM_PROMPT = ADVISOR_SYSTEM_PROMPT
 
 Seat = Literal["planner", "advisor"]
 
+_MODEL_CALL_LOCK = threading.Lock()
+_MODEL_CALL_COUNT_LOCK = threading.Lock()
+_model_call_count = 0
+
 
 class AdvisorError(RuntimeError):
     """Fail-closed error for any Fable bridge operation."""
@@ -97,9 +107,14 @@ def sanitized_environment() -> dict[str, str]:
 
 
 def resolve_claude() -> Path:
+    configured = os.environ.get("CODEX_ORCHESTRATION_CLAUDE_BIN")
+    if configured and not Path(configured).is_absolute():
+        raise AdvisorError("CODEX_ORCHESTRATION_CLAUDE_BIN must be an absolute path.")
+    if configured:
+        return _validate_claude_executable(Path(configured))
     found = shutil.which("claude")
     if found:
-        return Path(found).resolve()
+        return _validate_claude_executable(Path(found))
     candidates = (
         Path.home() / ".local" / "bin" / "claude",
         Path("/usr/local/bin/claude"),
@@ -107,8 +122,50 @@ def resolve_claude() -> Path:
     )
     for candidate in candidates:
         if candidate.is_file():
-            return candidate.resolve()
+            return _validate_claude_executable(candidate)
     raise AdvisorError("Claude Code is not installed or `claude` is not on PATH.")
+
+
+def _validate_claude_executable(candidate: Path) -> Path:
+    """Resolve and reject a Claude launcher writable by another local account."""
+
+    try:
+        resolved = candidate.expanduser().resolve(strict=True)
+        info = resolved.stat()
+    except (OSError, RuntimeError) as exc:
+        raise AdvisorError("Could not resolve the Claude Code executable safely.") from exc
+    if not stat.S_ISREG(info.st_mode) or not os.access(resolved, os.X_OK):
+        raise AdvisorError("Claude Code must resolve to an executable regular file.")
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise AdvisorError(
+            "Claude Code is writable by another local account; repair its permissions first."
+        )
+    if hasattr(os, "getuid") and info.st_uid not in {os.getuid(), 0}:
+        raise AdvisorError(
+            "Claude Code must be owned by the current user or the system administrator."
+        )
+    return resolved
+
+
+def _reserve_model_call() -> None:
+    global _model_call_count
+
+    if not _MODEL_CALL_LOCK.acquire(blocking=False):
+        raise AdvisorError("Another Claude Fable 5 model call is already in progress.")
+    try:
+        with _MODEL_CALL_COUNT_LOCK:
+            if _model_call_count >= MAX_MODEL_CALLS_PER_PROCESS:
+                raise AdvisorError(
+                    "Claude Fable 5 model-call budget reached; start a new task to continue."
+                )
+            _model_call_count += 1
+    except BaseException:
+        _MODEL_CALL_LOCK.release()
+        raise
+
+
+def _release_model_call() -> None:
+    _MODEL_CALL_LOCK.release()
 
 
 def _run_json(command: list[str], *, timeout: int) -> dict[str, Any]:
@@ -258,44 +315,48 @@ def _invoke_fable(
 ) -> tuple[str, str, dict[str, str], dict[str, str], list[str]]:
     """Run one stateless, seat-authorized, no-tools Fable operation."""
 
-    route = load_fable_route(seat=seat)
-    claude = resolve_claude()
-    auth = check_claude_auth(claude)
-    command = [
-        str(claude),
-        "-p",
-        "--model",
-        route["model"],
-        "--effort",
-        route["effort"],
-        "--safe-mode",
-        "--tools",
-        "",
-        "--permission-mode",
-        "dontAsk",
-        "--no-session-persistence",
-        "--prompt-suggestions",
-        "false",
-        "--output-format",
-        "json",
-        "--system-prompt",
-        system_prompt,
-    ]
+    _reserve_model_call()
     try:
-        result = subprocess.run(
-            command,
-            input=prompt,
-            env=sanitized_environment(),
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=CLAUDE_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise AdvisorError(f"Claude Fable 5 {operation} timed out.") from exc
-    except OSError as exc:
-        raise AdvisorError(f"Could not start Claude Fable 5 {operation}.") from exc
+        route = load_fable_route(seat=seat)
+        claude = resolve_claude()
+        auth = check_claude_auth(claude)
+        command = [
+            str(claude),
+            "-p",
+            "--model",
+            route["model"],
+            "--effort",
+            route["effort"],
+            "--safe-mode",
+            "--tools",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--no-session-persistence",
+            "--prompt-suggestions",
+            "false",
+            "--output-format",
+            "json",
+            "--system-prompt",
+            system_prompt,
+        ]
+        try:
+            result = subprocess.run(
+                command,
+                input=prompt,
+                env=sanitized_environment(),
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=CLAUDE_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise AdvisorError(f"Claude Fable 5 {operation} timed out.") from exc
+        except OSError as exc:
+            raise AdvisorError(f"Could not start Claude Fable 5 {operation}.") from exc
+    finally:
+        _release_model_call()
     if result.returncode != 0:
         raise AdvisorError(
             f"Claude Fable 5 {operation} exited with {result.returncode}; output withheld."
@@ -463,30 +524,36 @@ def status() -> dict[str, Any]:
 
 
 def tool_definitions() -> list[dict[str, Any]]:
-    annotations = {
+    model_annotations = {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    }
+    status_annotations = {
         "readOnlyHint": True,
         "destructiveHint": False,
         "idempotentHint": True,
-        "openWorldHint": True,
+        "openWorldHint": False,
     }
     string_property = {"type": "string", "maxLength": MAX_INPUT_CHARS}
     return [
         {
             "name": "create_plan",
             "title": "Create a plan with Claude Fable 5",
-            "description": "Create one stateless plan draft with the configured Fable Planner.",
+            "description": "Call Claude Fable 5 to create one stateless plan draft. Sends the packet to Anthropic and consumes Claude subscription usage.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"packet": {**string_property, "description": "Complete planning packet."}},
                 "required": ["packet"],
                 "additionalProperties": False,
             },
-            "annotations": annotations,
+            "annotations": model_annotations,
         },
         {
             "name": "revise_plan",
             "title": "Revise a plan with Claude Fable 5",
-            "description": "Create one stateless revision with a findings ledger and complete revised plan.",
+            "description": "Call Claude Fable 5 for one stateless revision. Sends all supplied text to Anthropic and consumes Claude subscription usage.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -498,26 +565,26 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "required": ["task", "current_plan", "critique", "history"],
                 "additionalProperties": False,
             },
-            "annotations": annotations,
+            "annotations": model_annotations,
         },
         {
             "name": "review_plan",
             "title": "Review a plan with Claude Fable 5",
-            "description": "Review one self-contained packet with the configured Fable Advisor.",
+            "description": "Call Claude Fable 5 to review one packet. Sends the packet to Anthropic and consumes Claude subscription usage.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"packet": {**string_property, "description": "Complete context, plan, risks, slices, and checks."}},
                 "required": ["packet"],
                 "additionalProperties": False,
             },
-            "annotations": annotations,
+            "annotations": model_annotations,
         },
         {
             "name": "status",
             "title": "Check Claude Fable 5 Planner and Advisor status",
             "description": "Check configured Fable seats and first-party login without a model call.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-            "annotations": annotations,
+            "annotations": status_annotations,
         },
     ]
 
