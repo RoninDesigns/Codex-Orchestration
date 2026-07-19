@@ -6,7 +6,7 @@ Security fixes are made on the latest released version. Upgrade before reporting
 
 ## Report a vulnerability
 
-Do not open a public issue for a suspected vulnerability. Use [GitHub private vulnerability reporting](https://github.com/Cjbuilds/Codex-Orchestration/security/advisories/new) and include:
+Do not open a public issue for a suspected vulnerability. Use [GitHub private vulnerability reporting](https://github.com/RoninDesigns/Codex-Orchestration/security/advisories/new) and include:
 
 - the affected version and Codex client version;
 - operating system and installation scope;
@@ -16,6 +16,19 @@ Do not open a public issue for a suspected vulnerability. Use [GitHub private vu
 Do not include credentials, tokens, or private configuration. You should receive an acknowledgement within seven days. A coordinated disclosure date will be agreed after the impact and fix are verified.
 
 ## Security boundaries
+
+### Hardened-fork threat model
+
+- Protected assets are Codex routing state, plugin provenance, local credentials,
+  delegated prompt content, and paid subscription/API usage.
+- Relevant attackers can modify a pull-request candidate, a trusted project, a
+  mutable marketplace branch, or a launcher discoverable by the local process.
+- Trust crosses from GitHub into the installed plugin, from project/user config
+  into effective config, and from the MCP bridge into Claude Code and Anthropic.
+- Controls must fail closed on ambiguous ownership, changed source identity,
+  untrusted executable permissions, concurrent model calls, and unverifiable
+  runtime identity. A same-user administrator and the authenticated first-party
+  CLIs remain trusted dependencies.
 
 Codex-Orchestration changes only documented routing fields, explicitly prepared
 `model_providers.<id>` tables, plugin-managed personal agent files, and strict
@@ -83,9 +96,23 @@ restore state, authentication, credentials, chats, or sessions.
 The bundled Fable Planner/Advisor bridge disables tools and session
 persistence, strips provider override credentials, and requires runtime usage
 metadata to contain the pinned Fable primary plus only explicitly allowlisted Claude
-Code helpers. The managed workflow authorizes only root to call planning tools, but
+Code helpers. It resolves the Claude executable once per call, rejects launchers
+writable by another local account, permits only one in-flight model call, and caps
+each MCP process at twelve attempted model calls. Every planning call sends its
+bounded packet to Anthropic and consumes subscription usage; MCP annotations expose
+that open-world, non-idempotent behavior. The managed workflow authorizes only root to call planning tools, but
 MCP does not provide caller identity; that caller boundary remains
 instruction-enforced rather than server-authenticated.
+
+Pull-request `trusted-base` validation uses the immutable base revision's workflow
+controls, dependencies, preflight driver, release validator, and attestation parser.
+The candidate revision is checked out without persisted credentials under a
+read-only token. That `pull_request_target` job performs only isolated static quality
+(ignoring candidate Ruff configuration and ignore files),
+release-identity, and attestation checks; it never imports, compiles, or tests
+candidate code. Candidate tests execute only in the ordinary `pull_request`
+workflow and remain supporting evidence rather than a substitute for review,
+CodeQL, and branch rules.
 
 Routing schema/policy version 4 adds the optional Designer field while retaining
 strict validation for schemas 1–3. Legacy schemas cannot smuggle a Designer key,

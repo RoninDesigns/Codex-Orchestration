@@ -107,7 +107,7 @@ class PreflightTests(unittest.TestCase):
                 PREFLIGHT,
                 "ruff_check",
                 return_value=PREFLIGHT.CheckResult("ruff", "PASS"),
-            ),
+            ) as ruff,
             mock.patch.object(
                 PREFLIGHT,
                 "release_check",
@@ -127,8 +127,57 @@ class PreflightTests(unittest.TestCase):
                 event_path=event_path,
             )
         self.assertTrue(all(result.status == "PASS" for result in results))
+        self.assertFalse(ruff.call_args.kwargs["isolated"])
         self.assertTrue(release.call_args.kwargs["require_exact"])
         self.assertEqual(attestation.call_args.kwargs["event_path"], event_path)
+
+    def test_quality_ci_uses_isolated_ruff_with_separate_trusted_verifier(self) -> None:
+        with (
+            mock.patch.object(
+                PREFLIGHT,
+                "ruff_check",
+                return_value=PREFLIGHT.CheckResult("ruff", "PASS"),
+            ) as ruff,
+            mock.patch.object(
+                PREFLIGHT,
+                "release_check",
+                return_value=PREFLIGHT.CheckResult("release", "PASS"),
+            ),
+            mock.patch.object(
+                PREFLIGHT,
+                "attestation_check",
+                return_value=PREFLIGHT.CheckResult("attestation", "PASS"),
+            ),
+        ):
+            PREFLIGHT.ci_checks(
+                "quality",
+                REPO_ROOT,
+                base_sha="a" * 40,
+                head_sha="b" * 40,
+                event_path=Path("/trusted/event.json"),
+                verifier_root=Path("/trusted/base"),
+            )
+        self.assertTrue(ruff.call_args.kwargs["isolated"])
+
+    def test_isolated_ruff_ignores_candidate_config_and_ignore_files(self) -> None:
+        with mock.patch.object(
+            PREFLIGHT,
+            "run_command",
+            return_value=PREFLIGHT.CheckResult("ruff", "PASS"),
+        ) as run:
+            PREFLIGHT.ruff_check(REPO_ROOT, ci=True, isolated=True)
+        self.assertEqual(
+            run.call_args.args[1],
+            [
+                "ruff",
+                "check",
+                "--isolated",
+                "--no-respect-gitignore",
+                "plugins",
+                "tests",
+                "scripts",
+            ],
+        )
 
     def test_diff_hygiene_includes_staged_changes(self) -> None:
         with (

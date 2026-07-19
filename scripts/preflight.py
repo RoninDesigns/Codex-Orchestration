@@ -110,10 +110,14 @@ def compile_check(root: Path) -> CheckResult:
     )
 
 
-def ruff_check(root: Path, *, ci: bool) -> CheckResult:
+def ruff_check(root: Path, *, ci: bool, isolated: bool = False) -> CheckResult:
+    arguments = ["ruff", "check", "plugins", "tests", "scripts"]
+    if isolated:
+        arguments.insert(2, "--isolated")
+        arguments.insert(3, "--no-respect-gitignore")
     result = run_command(
         "ruff",
-        ["ruff", "check", "plugins", "tests", "scripts"],
+        arguments,
         root=root,
         timeout=120,
     )
@@ -146,10 +150,19 @@ def unittest_check(
 
 
 def release_check(
-    root: Path, *, base_sha: str, head_sha: str | None, require_exact: bool = False
+    root: Path,
+    *,
+    base_sha: str,
+    head_sha: str | None,
+    require_exact: bool = False,
+    verifier_root: Path = ROOT,
 ) -> CheckResult:
     arguments = _python(
-        "scripts/release_check.py", "--repo-root", str(root), "--base-sha", base_sha
+        str(verifier_root / "scripts" / "release_check.py"),
+        "--repo-root",
+        str(root),
+        "--base-sha",
+        base_sha,
     )
     if head_sha is not None:
         arguments.extend(["--head-sha", head_sha])
@@ -159,12 +172,17 @@ def release_check(
 
 
 def attestation_check(
-    root: Path, *, event_path: Path, base_sha: str, head_sha: str
+    root: Path,
+    *,
+    event_path: Path,
+    base_sha: str,
+    head_sha: str,
+    verifier_root: Path = ROOT,
 ) -> CheckResult:
     return run_command(
         "review-attestation",
         _python(
-            "scripts/review_attestation.py",
+            str(verifier_root / "scripts" / "review_attestation.py"),
             "--event-path",
             str(event_path),
             "--repo-root",
@@ -247,6 +265,7 @@ def ci_checks(
     base_sha: str | None,
     head_sha: str | None,
     event_path: Path | None = None,
+    verifier_root: Path = ROOT,
 ) -> list[CheckResult]:
     if target == "quality":
         if not base_sha or not head_sha:
@@ -274,18 +293,24 @@ def ci_checks(
                 )
             ]
         return [
-            ruff_check(root, ci=True),
+            ruff_check(
+                root,
+                ci=True,
+                isolated=verifier_root.resolve() != root.resolve(),
+            ),
             release_check(
                 root,
                 base_sha=base_sha,
                 head_sha=head_sha,
                 require_exact=True,
+                verifier_root=verifier_root,
             ),
             attestation_check(
                 root,
                 event_path=event_path,
                 base_sha=base_sha,
                 head_sha=head_sha,
+                verifier_root=verifier_root,
             ),
         ]
     if target == "test":
@@ -407,6 +432,7 @@ def parse_args(arguments: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--head-sha")
     parser.add_argument("--event-path", type=Path)
     parser.add_argument("--repo-root", type=Path, default=ROOT)
+    parser.add_argument("--verifier-root", type=Path, default=ROOT)
     args = parser.parse_args(arguments)
     if args.target not in ALL_TARGETS:
         parser.error(f"unknown target: {args.target}")
@@ -426,6 +452,7 @@ def parse_args(arguments: list[str] | None = None) -> argparse.Namespace:
 def main(arguments: list[str] | None = None) -> int:
     args = parse_args(arguments)
     root = args.repo_root.resolve()
+    verifier_root = args.verifier_root.resolve()
     if args.target == "quick":
         results = quick_checks(
             root, base_sha=args.base_sha or "origin/main", head_sha=args.head_sha
@@ -441,6 +468,7 @@ def main(arguments: list[str] | None = None) -> int:
             base_sha=args.base_sha,
             head_sha=args.head_sha,
             event_path=args.event_path,
+            verifier_root=verifier_root,
         )
     return report(results, ci=args.ci)
 

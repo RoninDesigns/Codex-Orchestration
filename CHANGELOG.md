@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.7.0 — Unreleased
+## 0.7.2 — Unreleased
+
+- Establish `RoninDesigns/Codex-Orchestration` as the canonical fork identity and
+  require exact-commit marketplace pinning for local installation.
+- Add a trusted-base pull-request gate so candidate changes cannot replace the
+  verifier that judges them.
+- Require an exact routing ownership marker before repair, bound Fable model calls
+  per MCP process, reject concurrent calls, validate Claude Code executable
+  ownership and permissions, and describe subscription/external effects accurately.
+
+## 0.7.0 — 2026-07-18
 
 - Add `/codex-orchestration --update`, a canonical-source-checked orchestration of
   Codex's native plugin upgrade/install commands. It refuses disabled, local,

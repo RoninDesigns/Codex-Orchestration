@@ -40,7 +40,7 @@ class PackagingTests(unittest.TestCase):
         )
         self.assertEqual(attestation["schema"], 1)
         self.assertIn(attestation["risk_tier"], {"docs", "behavior", "security-state"})
-        self.assertEqual(attestation["repository"], "Cjbuilds/Codex-Orchestration")
+        self.assertEqual(attestation["repository"], "RoninDesigns/Codex-Orchestration")
         self.assertEqual(attestation["base_branch"], "main")
         self.assertRegex(attestation["reviewed_head_sha"], r"^[0-9a-f]{40}$")
         self.assertIsInstance(attestation["negative_test_evidence"], list)
@@ -166,6 +166,26 @@ class PackagingTests(unittest.TestCase):
             r"(?ms)^permissions:\n  contents: read\n  security-events: write\n\njobs:",
         )
 
+    def test_trusted_ci_uses_base_controls_and_immutable_candidate_without_credentials(
+        self,
+    ) -> None:
+        workflow = (REPO_ROOT / ".github/workflows/trusted-ci.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("pull_request_target:", workflow)
+        self.assertRegex(workflow, r"(?ms)^permissions:\n  contents: read\n\njobs:")
+        self.assertIn("github.event.pull_request.base.sha", workflow)
+        self.assertIn("github.event.pull_request.head.sha", workflow)
+        self.assertIn("github.event.pull_request.head.repo.full_name", workflow)
+        self.assertEqual(workflow.count("persist-credentials: false"), 2)
+        self.assertIn("trusted/scripts/prepare_trusted_candidate.py", workflow)
+        self.assertIn("--verifier-root trusted", workflow)
+        self.assertIn("--repo-root verified", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("preflight.py test", workflow)
+        self.assertNotIn("unittest", workflow)
+        self.assertNotIn("compileall", workflow)
+
     def test_quality_uses_immutable_comparison_shas_and_no_replaced_inline_checks(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(
             encoding="utf-8"
@@ -205,7 +225,7 @@ class PackagingTests(unittest.TestCase):
 
         self.assertEqual(manifest["name"], "codex-orchestration")
         self.assertEqual(manifest["skills"], "./skills/")
-        self.assertEqual(manifest["version"], "0.7.0")
+        self.assertEqual(manifest["version"], "0.7.2")
         self.assertEqual(manifest["mcpServers"], "./.mcp.json")
         self.assertRegex(
             manifest["version"],
@@ -228,7 +248,7 @@ class PackagingTests(unittest.TestCase):
         self.assertFalse((SKILL_ROOT / "scripts" / "update_plugin.py").exists())
         self.assertIn("config/batchWrite", native.read_text(encoding="utf-8"))
         self.assertIn('"--repair"', native.read_text(encoding="utf-8"))
-        self.assertIn('"version": "0.7.0"', native.read_text(encoding="utf-8"))
+        self.assertIn('"version": "0.7.2"', native.read_text(encoding="utf-8"))
         self.assertIn("validate_routing_state", routing_state.read_text(encoding="utf-8"))
         self.assertIn("Standalone custom agent", custom.read_text(encoding="utf-8"))
 
@@ -324,7 +344,7 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("@openai/codex@0.144.1", workflow)
         smoke_text = smoke.read_text(encoding="utf-8")
         self.assertIn('OLD_VERSION = "0.5.0"', smoke_text)
-        self.assertIn('NEW_VERSION = "0.7.0"', smoke_text)
+        self.assertIn('NEW_VERSION = "0.7.2"', smoke_text)
         self.assertIn("old Advisor-only cache unexpectedly supports Planner", smoke_text)
         self.assertIn("Upgraded installed skill is missing Planner contract", smoke_text)
         self.assertIn("reused the Advisor-only 0.5.0 cache directory", smoke_text)

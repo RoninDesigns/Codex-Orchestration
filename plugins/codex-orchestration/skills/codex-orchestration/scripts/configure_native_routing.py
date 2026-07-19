@@ -405,7 +405,7 @@ class AppServer:
                     "clientInfo": {
                         "name": "codex_orchestration_installer",
                         "title": "Codex Orchestration Installer",
-                        "version": "0.7.0",
+                        "version": "0.7.2",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -1167,7 +1167,11 @@ def _current_values(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _is_managed(value: Any) -> bool:
-    return isinstance(value, str) and value.startswith(MANAGED_MARKER)
+    return (
+        isinstance(value, str)
+        and bool(value.splitlines())
+        and value.splitlines()[0] == MANAGED_MARKER
+    )
 
 
 def _strict_equal(left: Any, right: Any) -> bool:

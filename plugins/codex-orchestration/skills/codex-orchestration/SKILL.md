@@ -78,7 +78,8 @@ plugin. It cannot be combined with setup, status, disable, seat settings, custom
 role operations, or task work. Resolve the absolute Codex binary used by the active
 host. First run `codex plugin list --json` and require exactly one enabled
 `codex-orchestration@codex-orchestration` entry whose marketplace source type is
-`git` and source is the canonical HTTPS GitHub repository. Refuse local, disabled,
+`git` and source is the canonical HTTPS GitHub repository
+`https://github.com/RoninDesigns/Codex-Orchestration`. Refuse local, disabled,
 missing, duplicate, or unexpected sources without mutation. Then run only:
 
 ```bash

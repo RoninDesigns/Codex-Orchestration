@@ -1056,6 +1056,15 @@ class NativeRoutingTests(unittest.TestCase):
         self.assertIn("managed ownership marker", refused.stderr)
         self.assertEqual(self.read_fake_config(), config)
 
+        feature["usage_hint_text"] = f"{NATIVE.MANAGED_MARKER}-forged\ndifferent usage"
+        (self.home / ".fake-user-config.json").write_text(
+            json.dumps(config), encoding="utf-8"
+        )
+        refused = self.run_script("--repair", "--apply", check=False)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("managed ownership marker", refused.stderr)
+        self.assertEqual(self.read_fake_config(), config)
+
     def test_repair_preserves_a_concurrent_user_edit(self) -> None:
         self.run_script(
             "--executor-model",
